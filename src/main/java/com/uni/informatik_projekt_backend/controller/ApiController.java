@@ -105,6 +105,7 @@ public class ApiController {
         f.setDescription(req.description());
         Family savedFamily = familyRepository.save(f);
         currentUser.setFamilyId(savedFamily.getId());
+        currentUser.setRole("admin"); // Creator of a family is always an admin
         userRepository.save(currentUser);
 
         // Familienkonto direkt mit anlegen

@@ -154,9 +154,9 @@ public class InvitationController {
                 return ResponseEntity.status(HttpStatus.BAD_REQUEST).build();
             }
 
-            User child = this.userRepository.findById(invitation.getRedeemerId()).orElseThrow(); // always present due to foreign key relation
+            User newMember = this.userRepository.findById(invitation.getRedeemerId()).orElseThrow(); // always present due to foreign key relation
 
-            if (child.getFamilyId() != null) {
+            if (newMember.getFamilyId() != null) {
                 // client has somehow managed to get accepted
                 // into another family in the meantime
                 invitation.setRedeemStatus(Invitation.REDEEM_STATUS_DENIED);
@@ -165,10 +165,11 @@ public class InvitationController {
             }
 
             if (body.accept) {
-                child.setFamilyId(user.getFamilyId());
-                child = this.userRepository.save(child);
+                newMember.setFamilyId(user.getFamilyId());
+                newMember.setRole("passive"); // New users get the role with the least privileges
+                newMember = this.userRepository.save(newMember);
                 // Neues Mitglied bekommt direkt sein eigenes Einzelkonto
-                this.walletRepository.save(Wallet.newMemberWallet(child.getFamilyId(), child.getId()));
+                this.walletRepository.save(Wallet.newMemberWallet(newMember.getFamilyId(), newMember.getId()));
                 invitation.setRedeemStatus(Invitation.REDEEM_STATUS_ACCEPTED);
             } else {
                 invitation.setRedeemStatus(Invitation.REDEEM_STATUS_DENIED);
