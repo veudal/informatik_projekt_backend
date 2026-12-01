@@ -10,25 +10,31 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.List;
 import java.util.Map;
 
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController {
 
-    @Autowired private UserRepository userRepository;
-    @Autowired private JwtUtil jwtUtil;
-    @Autowired private AuthenticationManager authenticationManager;
-    @Autowired private CustomUserDetailsService userDetailsService;
-    @Autowired private PasswordEncoder passwordEncoder;
+    @Autowired
+    private UserRepository userRepository;
+    @Autowired
+    private JwtUtil jwtUtil;
+    @Autowired
+    private AuthenticationManager authenticationManager;
+    @Autowired
+    private CustomUserDetailsService userDetailsService;
+    @Autowired
+    private PasswordEncoder passwordEncoder;
 
     /**
      * Client sends plaintext password over HTTPS
+     *
      * @JsonProperty("password") on User.passwordHash maps JSON "password" -> Java field passwordHash
      * The server BCrypt-hashes it before storing. Never stores or returns plaintext.
      */
@@ -62,6 +68,16 @@ public class AuthController {
         UserDetails details = userDetailsService.loadUserByUsername(login.getEmail());
         User user = userRepository.findByEmail(login.getEmail()).orElseThrow();
         return ResponseEntity.ok(Map.of("token", jwtUtil.generateToken(details), "user", user));
+    }
+
+    /**
+     * Requires a valid JWT (not in the permit list). Returns a fresh token.
+     */
+    @SecurityRequirement(name = "bearerAuth")
+    @PostMapping("/renew")
+    public ResponseEntity<?> renew(Authentication authentication) {
+        UserDetails details = userDetailsService.loadUserByUsername(authentication.getName());
+        return ResponseEntity.ok(Map.of("token", jwtUtil.generateToken(details)));
     }
 
     @GetMapping("/check-email")
