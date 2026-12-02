@@ -93,6 +93,15 @@ public class ApiController {
         }
     }
 
+    private static final long MAX_AMOUNT_CENTS = 100_000_000_000L; // 1.000.000.000 €
+
+    private void checkAmount(Long amount) {
+        if (amount == null || amount <= 0)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Der Betrag muss größer als 0 sein.");
+        if (amount > MAX_AMOUNT_CENTS)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Der Betrag ist zu hoch.");
+    }
+
     @Transactional
     @PostMapping("/families")
     public Family createFamily(@RequestBody CreateFamilyRequest req) {
@@ -204,10 +213,7 @@ public class ApiController {
 
         // Nur Überweisungen Familienkonto -> Einzelkonto erlaubt (Betrag = Gutschrift beim Einzelkonto).
         // Einzelkonten können nicht mehr auf das Familienkonto überweisen.
-        if (tx.getAmountCents() == null || tx.getAmountCents() <= 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "Only transfers from the family wallet to member wallets are allowed (amountCents must be positive)");
-        }
+        checkAmount(tx.getAmountCents());
         long available = familyWallet.getBalanceCents() != null ? familyWallet.getBalanceCents() : 0L;
         if (tx.getAmountCents() > available) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Insufficient balance in family wallet");
@@ -231,34 +237,37 @@ public class ApiController {
         return ResponseEntity.ok(savedTx);
     }
 
-    // Überweisung zwischen zwei Einzelkonten derselben Familie.
-    // Es entstehen zwei Buchungen: Abbuchung beim Sender, Gutschrift beim Empfänger.
+    @Transactional
     @PostMapping("/transactions/member-transfer")
     public ResponseEntity<List<Transaction>> createMemberTransfer(@RequestBody MemberTransferRequest req) {
-        if (req.fromWalletId() == null || req.toWalletId() == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "fromWalletId and toWalletId are required");
-        }
-        if (req.fromWalletId().equals(req.toWalletId())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Sender and recipient must differ");
-        }
-        if (req.amountCents() == null || req.amountCents() <= 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "amountCents must be positive");
-        }
+        if (req.fromWalletId() == null || req.toWalletId() == null)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Sender und Empfänger sind erforderlich.");
+        if (req.fromWalletId().equals(req.toWalletId()))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Sender und Empfänger müssen verschieden sein.");
+        checkAmount(req.amountCents());
+
         var from = walletRepository.findById(req.fromWalletId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Sender wallet not found"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Absender-Konto nicht gefunden."));
         var to = walletRepository.findById(req.toWalletId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Recipient wallet not found"));
-        if (!from.getFamilyId().equals(to.getFamilyId())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Both wallets must belong to the same family");
-        }
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Empfänger-Konto nicht gefunden."));
+        if (!from.getFamilyId().equals(to.getFamilyId()))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Beide Konten müssen zur selben Familie gehören.");
         verifyUserBelongsToFamily(from.getFamilyId());
 
-        // transactions.family_wallet_id ist NOT NULL -> Familienkonto der Familie als Referenz verwenden
+        User user = getCurrentUser();
+        if (!user.getId().equals(from.getOwnerId()))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Du kannst nur von deinem eigenen Konto überweisen.");
+
+        long balance = walletRepository.getBalanceByWalletId(from.getId());
+        if (balance < req.amountCents())
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    String.format(java.util.Locale.GERMANY,
+                            "Nicht genügend Guthaben.\nVerfügbar: %.2f €", balance / 100.0));
+
         var familyWallet = familyWalletRepository.findByFamilyId(from.getFamilyId()).stream().findFirst()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
-                        "Family has no family wallet yet"));
+                        "Die Familie hat noch kein Familienkonto."));
 
-        UUID createdBy = getCurrentUser().getId();
         String note = req.note() != null && !req.note().isBlank() ? req.note() : "Überweisung";
 
         Transaction debit = new Transaction();
@@ -268,7 +277,7 @@ public class ApiController {
         debit.setAmountCents(-req.amountCents());
         debit.setKind("member_transfer");
         debit.setNote(note);
-        debit.setCreatedBy(createdBy);
+        debit.setCreatedBy(user.getId());
 
         Transaction credit = new Transaction();
         credit.setWalletId(to.getId());
@@ -277,7 +286,7 @@ public class ApiController {
         credit.setAmountCents(req.amountCents());
         credit.setKind("member_transfer");
         credit.setNote(note);
-        credit.setCreatedBy(createdBy);
+        credit.setCreatedBy(user.getId());
 
         return ResponseEntity.ok(transactionRepository.saveAll(List.of(debit, credit)));
     }
@@ -298,9 +307,7 @@ public class ApiController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Family wallet not found"));
         verifyUserBelongsToFamily(familyWallet.getFamilyId());
 
-        if (req.amountCents() == null || req.amountCents() <= 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "amountCents must be positive");
-        }
+        checkAmount(req.amountCents());
         if (req.bankName() == null || req.bankName().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "bankName is required");
         }
@@ -345,9 +352,7 @@ public class ApiController {
         if (goal.getGoalName() == null || goal.getGoalName().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "goalName is required");
         }
-        if (goal.getTargetCents() == null || goal.getTargetCents() <= 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "targetCents must be positive");
-        }
+        checkAmount(goal.getTargetCents());
         // Teilnehmer müssen Mitglieder derselben Familie sein
         var familyMemberIds = userRepository.findByFamilyId(goal.getFamilyId()).stream()
                 .map(User::getId)
@@ -369,10 +374,49 @@ public class ApiController {
         return goalContributionRepository.findByGoalId(goalId);
     }
 
+    @Transactional
     @PostMapping("/goal-contributions")
     public ResponseEntity<GoalContribution> createContribution(@RequestBody GoalContribution contribution) {
+        User user = getCurrentUser();
+        Long amount = contribution.getAmountCents();
+        checkAmount(amount);
+
+        if (contribution.getGoalId() == null)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Kein Ziel angegeben.");
+
+        Goal goal = goalRepository.findById(contribution.getGoalId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Dieses Ziel existiert nicht mehr."));
+
+        if (!goal.getFamilyId().equals(user.getFamilyId()))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Dieses Ziel gehört nicht zu deiner Familie.");
+
+        Wallet wallet = walletRepository.findByUserIdForUpdate(user.getId())
+                .orElseGet(() -> walletRepository.saveAndFlush(
+                        Wallet.newMemberWallet(user.getFamilyId(), user.getId())));
+
+        long balance = walletRepository.getBalanceByWalletId(wallet.getId());
+        if (balance < amount)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    String.format(java.util.Locale.GERMANY,
+                            "Nicht genügend Guthaben.\nVerfügbar: %.2f €", balance / 100.0));
+
+        var familyWallet = familyWalletRepository.findByFamilyId(goal.getFamilyId()).stream().findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Die Familie hat noch kein Familienkonto."));
+
+        Transaction tx = new Transaction();
+        tx.setWalletId(wallet.getId());
+        tx.setFamilyWalletId(familyWallet.getId());
+        tx.setFamilyId(goal.getFamilyId());
+        tx.setAmountCents(-amount);
+        tx.setKind("goal_contribution");
+        tx.setNote("Einzahlung in Ziel: " + goal.getGoalName());
+        tx.setCreatedBy(user.getId());
+        tx = transactionRepository.save(tx);
+
         contribution.setId(null);
-        contribution.setUserId(getCurrentUser().getId());
+        contribution.setUserId(user.getId());
+        contribution.setTransactionId(tx.getId());
         return ResponseEntity.ok(goalContributionRepository.save(contribution));
     }
 
