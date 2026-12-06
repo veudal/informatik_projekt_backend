@@ -133,6 +133,31 @@ public class ApiController {
         return savedFamily;
     }
 
+    @Transactional
+    @PostMapping("/families/leave")
+    public ResponseEntity<Void> leaveFamily() {
+        User user = getCurrentUser();
+        UUID familyId = user.getFamilyId();
+        if (familyId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "You don't belong to a family");
+        }
+
+        List<User> members = userRepository.findByFamilyId(familyId);
+        boolean isAdmin = "admin".equals(user.getRole());
+        boolean otherAdminExists = members.stream()
+                .anyMatch(m -> !m.getId().equals(user.getId()) && "admin".equals(m.getRole()));
+
+        // The last admin can't leave while other members remain
+        if (isAdmin && !otherAdminExists && members.size() > 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Transfer admin rights to another member before leaving");
+        }
+
+        user.setFamilyId(null);
+        userRepository.save(user);
+        return ResponseEntity.noContent().build();
+    }
+
     public record MeResponse(
             UUID id, String email, String firstName, String lastName,
             String displayName, LocalDate birthDate, String role, UUID familyId) {
