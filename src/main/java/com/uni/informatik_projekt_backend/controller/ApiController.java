@@ -423,11 +423,22 @@ public class ApiController {
         if (contribution.getGoalId() == null)
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Kein Ziel angegeben.");
 
-        Goal goal = goalRepository.findById(contribution.getGoalId())
+        // Gesperrt laden, damit parallele Einzahlungen das Ziel nicht überschreiten
+        Goal goal = goalRepository.findByIdForUpdate(contribution.getGoalId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Dieses Ziel existiert nicht mehr."));
 
         if (!goal.getFamilyId().equals(user.getFamilyId()))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Dieses Ziel gehört nicht zu deiner Familie.");
+
+        // Nicht mehr einzahlen, als bis zum Zielbetrag noch fehlt
+        Long savedSum = goalContributionRepository.sumAmountByGoalId(goal.getId());
+        long remaining = Math.max(0L, goal.getTargetCents() - (savedSum != null ? savedSum : 0L));
+        if (remaining == 0)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Dieses Ziel ist bereits erreicht.");
+        if (amount > remaining)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    String.format(java.util.Locale.GERMANY,
+                            "Der Betrag übersteigt das Ziel.\nEs fehlen nur noch %.2f €.", remaining / 100.0));
 
         Wallet wallet = walletRepository.findByUserIdForUpdate(user.getId())
                 .orElseGet(() -> walletRepository.saveAndFlush(
