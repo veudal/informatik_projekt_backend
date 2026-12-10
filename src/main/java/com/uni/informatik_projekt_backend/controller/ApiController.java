@@ -2,6 +2,7 @@ package com.uni.informatik_projekt_backend.controller;
 
 import com.uni.informatik_projekt_backend.model.*;
 import com.uni.informatik_projekt_backend.repository.*;
+import com.uni.informatik_projekt_backend.service.GoalSettlementService;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -13,7 +14,10 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @SecurityRequirement(name = "bearerAuth")
@@ -47,6 +51,8 @@ public class ApiController {
     private ExternalTransferRepository externalTransferRepository;
     @Autowired
     private InvitationRepository invitationRepository;
+    @Autowired
+    private GoalSettlementService goalSettlementService;
 
     public record CreateFamilyRequest(String name, String description) {
     }
@@ -382,7 +388,24 @@ public class ApiController {
     @GetMapping("/goals/family/{familyId}")
     public List<GoalProgress> getGoalsByFamily(@PathVariable UUID familyId) {
         verifyUserBelongsToFamily(familyId);
-        return goalProgressRepository.findByFamilyId(familyId);
+        // Abgelaufene Ziele vorher zurückzahlen, damit die Anzeige aktuell ist
+        goalSettlementService.refundExpiredGoals(familyId);
+
+        // payoutStatus: open / collected (Geld abgeholt) / refunded (zurückgezahlt)
+        Set<UUID> collected = goalSettlementService.collectedGoalIds(familyId);
+        Map<UUID, String> payoutById = new HashMap<>();
+        goalRepository.findByFamilyId(familyId).forEach(g ->
+                payoutById.put(g.getId(), GoalSettlementService.payoutStatus(g, collected)));
+        List<GoalProgress> goals = goalProgressRepository.findByFamilyId(familyId);
+        goals.forEach(g -> g.setPayoutStatus(
+                payoutById.getOrDefault(g.getGoalId(), GoalSettlementService.PAYOUT_OPEN)));
+        return goals;
+    }
+
+    /** Gesammeltes Geld eines erreichten Ziels auf das Familienkonto buchen. */
+    @PostMapping("/goals/{goalId}/collect")
+    public ResponseEntity<ExternalTransfer> collectGoal(@PathVariable UUID goalId) {
+        return ResponseEntity.ok(goalSettlementService.collect(goalId, getCurrentUser()));
     }
 
     @PostMapping("/goals")
@@ -403,7 +426,8 @@ public class ApiController {
         goal.setId(null);
         goal.setGoalName(goal.getGoalName().trim());
         goal.setOwnerId(getCurrentUser().getId());
-        goal.setStatus(goal.getStatus() != null ? goal.getStatus() : "active");
+        // Neue Ziele sind immer offen; abgeschlossen werden sie nur über Abholen/Rückzahlung
+        goal.setStatus(GoalSettlementService.STATUS_ACTIVE);
         return ResponseEntity.ok(goalRepository.save(goal));
     }
 
@@ -430,9 +454,14 @@ public class ApiController {
         if (!goal.getFamilyId().equals(user.getFamilyId()))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Dieses Ziel gehört nicht zu deiner Familie.");
 
+        // Zurückgezahlte oder abgeholte Ziele sind abgeschlossen
+        // (erreichte Ziele fängt die Prüfung auf den Restbetrag weiter unten ab)
+        if (GoalSettlementService.STATUS_REFUNDED.equals(goal.getStatus())
+                || goalSettlementService.isCollected(goal.getId()))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Dieses Ziel ist bereits abgeschlossen.");
+
         // Abgelaufene Ziele nehmen keine Einzahlungen mehr an (Enddatum selbst zählt noch)
-        if (goal.getDeadline() != null
-                && LocalDate.now(java.time.ZoneId.of("Europe/Berlin")).isAfter(goal.getDeadline()))
+        if (GoalSettlementService.isPastDeadline(goal))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Der Einzahlungszeitraum für dieses Ziel ist abgelaufen.");
 

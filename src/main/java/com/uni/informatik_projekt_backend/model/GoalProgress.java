@@ -85,6 +85,21 @@ public class GoalProgress {
         return participantIds;
     }
 
+    /**
+     * Abschluss-Status aus der Tabelle goals (nicht gespeichert, wird vom Controller gesetzt):
+     * 'active' = offen, 'reached' = Geld abgeholt, 'cancelled' = abgelaufen und zurückgezahlt.
+     */
+    @Transient
+    private String payoutStatus;
+
+    public String getPayoutStatus() {
+        return payoutStatus;
+    }
+
+    public void setPayoutStatus(String payoutStatus) {
+        this.payoutStatus = payoutStatus;
+    }
+
     // aliases so the old JSON shape still works
     public UUID getId() {
         return goalId;

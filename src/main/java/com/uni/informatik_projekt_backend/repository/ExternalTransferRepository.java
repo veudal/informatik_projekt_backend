@@ -10,4 +10,9 @@ import java.util.UUID;
 @Repository
 public interface ExternalTransferRepository extends JpaRepository<ExternalTransfer, UUID> {
     List<ExternalTransfer> findByFamilyWalletId(UUID familyWalletId);
+
+    /** Für die Prüfung, ob ein Sparziel bereits abgeholt wurde (Notiz beginnt mit der Ziel-ID). */
+    boolean existsByBankNameAndNoteStartingWith(String bankName, String notePrefix);
+
+    List<ExternalTransfer> findByFamilyIdAndBankName(UUID familyId, String bankName);
 }

@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -17,6 +18,7 @@ public interface GoalRepository extends JpaRepository<Goal, UUID> {
     List<Goal> findByFamilyId(UUID familyId);
     List<Goal> findByOwnerId(UUID ownerId);
     List<Goal> findByFamilyIdAndStatus(UUID familyId, String status);
+    List<Goal> findByStatusAndDeadlineBefore(String status, LocalDate date);
 
     /** Sperrt das Ziel bis zum Ende der Transaktion (verhindert parallele Übereinzahlungen). */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
