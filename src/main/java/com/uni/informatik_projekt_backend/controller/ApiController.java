@@ -430,6 +430,12 @@ public class ApiController {
         if (!goal.getFamilyId().equals(user.getFamilyId()))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Dieses Ziel gehört nicht zu deiner Familie.");
 
+        // Abgelaufene Ziele nehmen keine Einzahlungen mehr an (Enddatum selbst zählt noch)
+        if (goal.getDeadline() != null
+                && LocalDate.now(java.time.ZoneId.of("Europe/Berlin")).isAfter(goal.getDeadline()))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Der Einzahlungszeitraum für dieses Ziel ist abgelaufen.");
+
         // Nicht mehr einzahlen, als bis zum Zielbetrag noch fehlt
         Long savedSum = goalContributionRepository.sumAmountByGoalId(goal.getId());
         long remaining = Math.max(0L, goal.getTargetCents() - (savedSum != null ? savedSum : 0L));
