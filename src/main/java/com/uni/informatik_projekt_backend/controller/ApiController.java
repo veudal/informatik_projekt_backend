@@ -220,6 +220,19 @@ public class ApiController {
                 .toList();
     }
 
+    /** Echter Kontostand des Familienkontos aus den Buchungen (nicht aus der evtl. veralteten Spalte). */
+    private long familyWalletBalance(UUID familyWalletId) {
+        Long balance = familyWalletRepository.getComputedBalance(familyWalletId);
+        return balance != null ? balance : 0L;
+    }
+
+    private static ResponseStatusException insufficientFunds(long available) {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                String.format(java.util.Locale.GERMANY,
+                        "Nicht genügend Guthaben.\nVerfügbar: %.2f €", Math.max(available, 0) / 100.0));
+    }
+
+    @Transactional
     @PostMapping("/transactions")
     public ResponseEntity<Transaction> createTransaction(@RequestBody Transaction tx) {
         if (tx.getWalletId() == null || tx.getFamilyWalletId() == null) {
@@ -228,7 +241,8 @@ public class ApiController {
         }
         var wallet = walletRepository.findById(tx.getWalletId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Wallet not found"));
-        var familyWallet = familyWalletRepository.findById(tx.getFamilyWalletId())
+        // Gesperrt laden, damit zwei parallele Abbuchungen das Konto nicht ins Minus bringen
+        var familyWallet = familyWalletRepository.findByIdForUpdate(tx.getFamilyWalletId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Family wallet not found"));
         if (!wallet.getFamilyId().equals(familyWallet.getFamilyId())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -239,9 +253,9 @@ public class ApiController {
         // Nur Überweisungen Familienkonto -> Einzelkonto erlaubt (Betrag = Gutschrift beim Einzelkonto).
         // Einzelkonten können nicht mehr auf das Familienkonto überweisen.
         checkAmount(tx.getAmountCents());
-        long available = familyWallet.getBalanceCents() != null ? familyWallet.getBalanceCents() : 0L;
+        long available = familyWalletBalance(familyWallet.getId());
         if (tx.getAmountCents() > available) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Insufficient balance in family wallet");
+            throw insufficientFunds(available);
         }
 
         User currentUser = getCurrentUser();
@@ -271,7 +285,8 @@ public class ApiController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Sender und Empfänger müssen verschieden sein.");
         checkAmount(req.amountCents());
 
-        var from = walletRepository.findById(req.fromWalletId())
+        // Gesperrt laden, damit zwei parallele Überweisungen das Konto nicht ins Minus bringen
+        var from = walletRepository.findByIdForUpdate(req.fromWalletId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Absender-Konto nicht gefunden."));
         var to = walletRepository.findById(req.toWalletId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Empfänger-Konto nicht gefunden."));
@@ -285,9 +300,7 @@ public class ApiController {
 
         long balance = walletRepository.getBalanceByWalletId(from.getId());
         if (balance < req.amountCents())
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    String.format(java.util.Locale.GERMANY,
-                            "Nicht genügend Guthaben.\nVerfügbar: %.2f €", balance / 100.0));
+            throw insufficientFunds(balance);
 
         var familyWallet = familyWalletRepository.findByFamilyId(from.getFamilyId()).stream().findFirst()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
@@ -325,10 +338,11 @@ public class ApiController {
         return externalTransferRepository.findByFamilyWalletId(familyWalletId);
     }
 
+    @Transactional
     @PostMapping("/family-wallets/{familyWalletId}/external-transfer")
     public ResponseEntity<ExternalTransfer> createExternalTransfer(@PathVariable UUID familyWalletId,
                                                                    @RequestBody ExternalTransferRequest req) {
-        var familyWallet = familyWalletRepository.findById(familyWalletId)
+        var familyWallet = familyWalletRepository.findByIdForUpdate(familyWalletId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Family wallet not found"));
         verifyUserBelongsToFamily(familyWallet.getFamilyId());
 
@@ -345,9 +359,9 @@ public class ApiController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "direction must be 'deposit' or 'withdrawal'");
         }
 
-        long currentBalance = familyWallet.getBalanceCents() != null ? familyWallet.getBalanceCents() : 0L;
+        long currentBalance = familyWalletBalance(familyWallet.getId());
         if (!deposit && req.amountCents() > currentBalance) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Insufficient balance in family wallet");
+            throw insufficientFunds(currentBalance);
         }
 
         ExternalTransfer transfer = new ExternalTransfer();
@@ -491,15 +505,28 @@ public class ApiController {
 
     // Family wallets endpoints
     @GetMapping("/family-wallets/family/{familyId}")
+    @Transactional
     public List<FamilyWallet> getFamilyWalletsByFamily(@PathVariable UUID familyId) {
         verifyUserBelongsToFamily(familyId);
-        return familyWalletRepository.findByFamilyId(familyId);
+        List<FamilyWallet> wallets = familyWalletRepository.findByFamilyId(familyId);
+        // Gespeicherte Spalte mit dem echten Saldo aus den Buchungen abgleichen,
+        // damit Home-Anzeige und Kontodetails immer denselben Stand zeigen.
+        for (FamilyWallet wallet : wallets) {
+            long actual = familyWalletBalance(wallet.getId());
+            if (wallet.getBalanceCents() == null || wallet.getBalanceCents() != actual) {
+                wallet.setBalanceCents(actual);
+                familyWalletRepository.save(wallet);
+            }
+        }
+        return wallets;
     }
 
     @PostMapping("/family-wallets")
     public ResponseEntity<FamilyWallet> createFamilyWallet(@RequestBody FamilyWallet familyWallet) {
         verifyUserBelongsToFamily(familyWallet.getFamilyId());
         familyWallet.setId(null);
+        // Saldo ergibt sich nur aus Buchungen – kein frei wählbarer Startbetrag
+        familyWallet.setBalanceCents(0L);
         return ResponseEntity.ok(familyWalletRepository.save(familyWallet));
     }
 }

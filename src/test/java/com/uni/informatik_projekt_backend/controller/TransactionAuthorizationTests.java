@@ -77,6 +77,7 @@ class TransactionAuthorizationTests {
     void savesTransactionOnlyWhenBothWalletsAreInAuthenticatedUsersFamily() {
         stubWallets(userFamilyId, userFamilyId);
         when(userRepository.findByEmail("member@example.com")).thenReturn(Optional.of(user(userFamilyId)));
+        when(familyWalletRepository.getComputedBalance(familyWalletId)).thenReturn(1_000L);
         when(transactionRepository.save(any(Transaction.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
         Transaction transaction = transaction();
@@ -88,6 +89,19 @@ class TransactionAuthorizationTests {
         assertEquals(userFamilyId, transaction.getFamilyId());
         assertEquals(personalWalletId, transaction.getWalletId());
         assertEquals(familyWalletId, transaction.getFamilyWalletId());
+    }
+
+    @Test
+    void rejectsTransactionThatWouldMakeFamilyWalletNegative() {
+        stubWallets(userFamilyId, userFamilyId);
+        when(userRepository.findByEmail("member@example.com")).thenReturn(Optional.of(user(userFamilyId)));
+        when(familyWalletRepository.getComputedBalance(familyWalletId)).thenReturn(100L);
+
+        ResponseStatusException exception = assertThrows(ResponseStatusException.class,
+                () -> controller.createTransaction(transaction())); // 250 Cent > 100 Cent
+
+        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
+        verify(transactionRepository, never()).save(any(Transaction.class));
     }
 
     @Test
@@ -110,7 +124,7 @@ class TransactionAuthorizationTests {
         familyWallet.setId(familyWalletId);
         familyWallet.setFamilyId(familyWalletFamilyId);
         when(walletRepository.findById(personalWalletId)).thenReturn(Optional.of(wallet));
-        when(familyWalletRepository.findById(familyWalletId)).thenReturn(Optional.of(familyWallet));
+        when(familyWalletRepository.findByIdForUpdate(familyWalletId)).thenReturn(Optional.of(familyWallet));
     }
 
     private User user(UUID familyId) {

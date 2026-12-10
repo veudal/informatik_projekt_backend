@@ -22,6 +22,11 @@ public interface WalletRepository extends JpaRepository<Wallet, UUID> {
     @Query(value = "SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE wallet_id = ?1", nativeQuery = true)
     Long getBalanceByWalletId(UUID walletId);
 
+    /** Sperrt das Konto bis zum Ende der Transaktion (verhindert parallele Abbuchungen). */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select w from Wallet w where w.id = :id")
+    Optional<Wallet> findByIdForUpdate(@Param("id") UUID id);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select w from Wallet w where w.ownerId = :userId and w.kind = 'member'")
     Optional<Wallet> findByUserIdForUpdate(@Param("userId") UUID userId);
