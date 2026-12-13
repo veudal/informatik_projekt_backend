@@ -3,6 +3,7 @@ package com.uni.informatik_projekt_backend.controller;
 import com.uni.informatik_projekt_backend.model.*;
 import com.uni.informatik_projekt_backend.repository.*;
 import com.uni.informatik_projekt_backend.service.GoalSettlementService;
+import com.uni.informatik_projekt_backend.service.NotificationService;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -53,6 +54,8 @@ public class ApiController {
     private InvitationRepository invitationRepository;
     @Autowired
     private GoalSettlementService goalSettlementService;
+    @Autowired
+    private NotificationService notificationService;
 
     public record CreateFamilyRequest(String name, String description) {
     }
@@ -502,7 +505,13 @@ public class ApiController {
         contribution.setId(null);
         contribution.setUserId(user.getId());
         contribution.setTransactionId(tx.getId());
-        return ResponseEntity.ok(goalContributionRepository.save(contribution));
+        GoalContribution saved = goalContributionRepository.save(contribution);
+
+        // Alle Familienmitglieder (auch der Einzahler) über die Einzahlung informieren
+        long savedBefore = savedSum != null ? savedSum : 0L;
+        notificationService.notifyGoalContribution(user, goal, amount, savedBefore + amount);
+
+        return ResponseEntity.ok(saved);
     }
 
     // Tasks endpoints
