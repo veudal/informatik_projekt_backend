@@ -1,14 +1,24 @@
 package com.uni.informatik_projekt_backend.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import org.hibernate.annotations.CreationTimestamp;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.UUID;
 
 @Entity
 @Table(name = "tasks")
 public class Task {
+
+    public static final String OPEN = "open";
+    /** Zugewiesen und in Bearbeitung. */
+    public static final String ACCEPTED = "accepted";
+    /** Vom Kind als erledigt gemeldet, wartet auf Bestätigung. */
+    public static final String DONE = "done";
+    /** Von den Eltern bestätigt, Belohnung ist gebucht. */
+    public static final String APPROVED = "approved";
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
@@ -26,22 +36,46 @@ public class Task {
     @Column(nullable = false)
     private String title;
 
+    @Column(columnDefinition = "TEXT")
+    private String description;
+
     @Column(name = "reward_cents", nullable = false)
     private Long rewardCents;
 
     @Column(name = "due_date")
     private LocalDate dueDate;
 
-    private String recurrence; // 'daily', 'weekly', 'monthly'
+    /** null = bis Ende des Tages. */
+    @Column(name = "due_time")
+    private LocalTime dueTime;
+
+    private String recurrence; // null = einmalig, 'weekly', 'monthly'
 
     @Column(nullable = false)
-    private String status; // 'open', 'done', 'approved', 'rejected'
+    private String status; // siehe Konstanten oben
 
     @Column(name = "approved_by")
     private UUID approvedBy;
 
     @Column(name = "reward_tx_id")
     private UUID rewardTxId;
+
+    /** Kommentar der Eltern bei der letzten Rückgabe. */
+    @Column(name = "return_comment", columnDefinition = "TEXT")
+    private String returnComment;
+
+    /** Abgelaufen und von den Eltern beendet (ohne Belohnung). */
+    @Column(nullable = false)
+    private boolean archived;
+
+    /** Zeitpunkt der Bestätigung oder des Beendens. */
+    @Column(name = "completed_at")
+    private Instant completedAt;
+
+    /** Gelöschte Aufgaben bleiben gespeichert, damit "Rückgängig" funktioniert. */
+    @JsonIgnore
+    @Column(name = "deleted_at")
+    private Instant deletedAt;
 
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
@@ -139,5 +173,53 @@ public class Task {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public String getDescription() {
+        return description;
+    }
+
+    public void setDescription(String description) {
+        this.description = description;
+    }
+
+    public LocalTime getDueTime() {
+        return dueTime;
+    }
+
+    public void setDueTime(LocalTime dueTime) {
+        this.dueTime = dueTime;
+    }
+
+    public String getReturnComment() {
+        return returnComment;
+    }
+
+    public void setReturnComment(String returnComment) {
+        this.returnComment = returnComment;
+    }
+
+    public Instant getCompletedAt() {
+        return completedAt;
+    }
+
+    public void setCompletedAt(Instant completedAt) {
+        this.completedAt = completedAt;
+    }
+
+    public Instant getDeletedAt() {
+        return deletedAt;
+    }
+
+    public void setDeletedAt(Instant deletedAt) {
+        this.deletedAt = deletedAt;
+    }
+
+    public boolean isArchived() {
+        return archived;
+    }
+
+    public void setArchived(boolean archived) {
+        this.archived = archived;
     }
 }

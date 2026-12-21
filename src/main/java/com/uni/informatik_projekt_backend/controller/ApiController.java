@@ -41,8 +41,6 @@ public class ApiController {
     @Autowired
     private GoalContributionRepository goalContributionRepository;
     @Autowired
-    private TaskRepository taskRepository;
-    @Autowired
     private RecurringTransferRepository recurringTransferRepository;
     @Autowired
     private PayoutRequestRepository payoutRequestRepository;
@@ -512,22 +510,6 @@ public class ApiController {
         notificationService.notifyGoalContribution(user, goal, amount, savedBefore + amount);
 
         return ResponseEntity.ok(saved);
-    }
-
-    // Tasks endpoints
-    @GetMapping("/tasks/family/{familyId}")
-    public List<Task> getTasksByFamily(@PathVariable UUID familyId) {
-        verifyUserBelongsToFamily(familyId);
-        return taskRepository.findByFamilyId(familyId);
-    }
-
-    @PostMapping("/tasks")
-    public ResponseEntity<Task> createTask(@RequestBody Task task) {
-        verifyUserBelongsToFamily(task.getFamilyId());
-        task.setId(null);
-        task.setStatus(task.getStatus() != null ? task.getStatus() : "open");
-        task.setRewardCents(task.getRewardCents() != null ? task.getRewardCents() : 0L);
-        return ResponseEntity.ok(taskRepository.save(task));
     }
 
     // Recurring transfers endpoints
