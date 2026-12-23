@@ -2,6 +2,7 @@ package com.uni.informatik_projekt_backend.service;
 
 import com.uni.informatik_projekt_backend.model.*;
 import com.uni.informatik_projekt_backend.repository.*;
+import com.uni.informatik_projekt_backend.service.notification.TaskNotifications;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,6 +20,7 @@ import java.util.UUID;
 
 /**
  * Regeln für Aufgaben. Lesen dürfen alle Familienmitglieder, ändern nur Eltern (Rolle admin).
+ * Ausnahme: Annehmen und "erledigt" melden dürfen auch Kinder.
  * Den Status bestimmt immer der Server, nie die App.
  * Änderungen an geladenen Aufgaben speichert {@code @Transactional} am Ende der Methode von selbst.
  */
@@ -42,19 +44,22 @@ public class TaskService {
     private final WalletRepository walletRepository;
     private final FamilyWalletRepository familyWalletRepository;
     private final TransactionRepository transactionRepository;
+    private final TaskNotifications taskNotifications;
 
     public TaskService(TaskRepository taskRepository,
                        TaskTemplateRepository templateRepository,
                        UserRepository userRepository,
                        WalletRepository walletRepository,
                        FamilyWalletRepository familyWalletRepository,
-                       TransactionRepository transactionRepository) {
+                       TransactionRepository transactionRepository,
+                       TaskNotifications taskNotifications) {
         this.taskRepository = taskRepository;
         this.templateRepository = templateRepository;
         this.userRepository = userRepository;
         this.walletRepository = walletRepository;
         this.familyWalletRepository = familyWalletRepository;
         this.transactionRepository = transactionRepository;
+        this.taskNotifications = taskNotifications;
     }
 
     // -------------------------------------------------------------------------
@@ -99,6 +104,34 @@ public class TaskService {
         }
         if (returned) task.setReturnComment(trimToNull(req.returnComment()));
         task.setStatus(statusFor(task));
+        if (returned) taskNotifications.returned(task, user);
+        return task;
+    }
+
+    /** Ein Familienmitglied nimmt eine offene Aufgabe an und bearbeitet sie ab jetzt selbst. */
+    @Transactional
+    public Task accept(UUID id, User user) {
+        Task task = loadForMember(id, user);
+        if (!Task.OPEN.equals(task.getStatus()) || task.getAssignedTo() != null || task.isArchived())
+            throw error(HttpStatus.CONFLICT, "Diese Aufgabe ist nicht mehr offen.");
+        if (isPast(task)) throw error(HttpStatus.CONFLICT, "Die Deadline ist schon abgelaufen.");
+        task.setAssignedTo(user.getId());
+        task.setStatus(Task.ACCEPTED);
+        taskNotifications.accepted(task, user);
+        return task;
+    }
+
+    /** Die zugewiesene Person meldet die Aufgabe als erledigt; danach prüfen die Eltern. */
+    @Transactional
+    public Task markDone(UUID id, User user) {
+        Task task = loadForMember(id, user);
+        if (!user.getId().equals(task.getAssignedTo()))
+            throw error(HttpStatus.FORBIDDEN, "Diese Aufgabe ist dir nicht zugewiesen.");
+        if (!Task.ACCEPTED.equals(task.getStatus()) || task.isArchived())
+            throw error(HttpStatus.CONFLICT, "Diese Aufgabe kann gerade nicht als erledigt gemeldet werden.");
+        if (isPast(task)) throw error(HttpStatus.CONFLICT, "Die Deadline ist schon abgelaufen.");
+        task.setStatus(Task.DONE);
+        taskNotifications.markedDone(task, user);
         return task;
     }
 
@@ -117,6 +150,7 @@ public class TaskService {
         task.setCompletedAt(Instant.now());
 
         if (task.getRecurrence() != null && task.getDueDate() != null) taskRepository.save(nextOccurrence(task));
+        taskNotifications.approved(task, user);
         return task;
     }
 
@@ -128,6 +162,7 @@ public class TaskService {
         if (!isPast(task)) throw error(HttpStatus.CONFLICT, "Die Aufgabe ist noch nicht abgelaufen.");
         task.setArchived(true);
         task.setCompletedAt(Instant.now());
+        taskNotifications.ended(task, user);
         return task;
     }
 
@@ -251,6 +286,14 @@ public class TaskService {
 
     private Task loadForParent(UUID id, User user) {
         Task task = load(id, user);
+        if (task.getDeletedAt() != null) throw notFound();
+        return task;
+    }
+
+    /** Für Aktionen der Kinder: nur Familienzugehörigkeit nötig, keine Elternrolle. */
+    private Task loadForMember(UUID id, User user) {
+        Task task = taskRepository.findByIdForUpdate(id).orElseThrow(TaskService::notFound);
+        requireMember(task.getFamilyId(), user);
         if (task.getDeletedAt() != null) throw notFound();
         return task;
     }

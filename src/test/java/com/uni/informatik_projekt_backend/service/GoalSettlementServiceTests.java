@@ -2,6 +2,7 @@ package com.uni.informatik_projekt_backend.service;
 
 import com.uni.informatik_projekt_backend.model.*;
 import com.uni.informatik_projekt_backend.repository.*;
+import com.uni.informatik_projekt_backend.service.notification.GoalNotifications;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -19,6 +20,8 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -29,6 +32,7 @@ class GoalSettlementServiceTests {
     @Mock private WalletRepository walletRepository;
     @Mock private FamilyWalletRepository familyWalletRepository;
     @Mock private ExternalTransferRepository externalTransferRepository;
+    @Mock private GoalNotifications goalNotifications;
 
     @InjectMocks private GoalSettlementService service;
 
@@ -67,7 +71,9 @@ class GoalSettlementServiceTests {
         when(familyWalletRepository.getComputedBalance(familyWallet.getId())).thenReturn(500L);
         when(externalTransferRepository.save(any())).thenAnswer(i -> i.getArgument(0));
 
-        ExternalTransfer payout = service.collect(goal.getId(), member());
+        User collector = member();
+        ExternalTransfer payout = service.collect(goal.getId(), collector);
+        verify(goalNotifications).collected(goal, collector, 1_000L);
 
         assertEquals(1_000L, payout.getAmountCents());
         assertEquals(GoalSettlementService.PAYOUT_SOURCE, payout.getBankName());
@@ -142,6 +148,9 @@ class GoalSettlementServiceTests {
         assertEquals(300L, refunds.stream().filter(t -> t.getWalletId().equals(walletB)).findFirst().orElseThrow().getAmountCents());
         assertTrue(refunds.stream().allMatch(t -> GoalSettlementService.REFUND_KIND.equals(t.getKind())));
         assertEquals(GoalSettlementService.STATUS_REFUNDED, goal.getStatus());
+        // Familie wird einmal benachrichtigt, jeder Einzahler mit seinem Betrag
+        verify(goalNotifications).refunded(eq(goal), eq(600L),
+                argThat(perUser -> perUser.size() == 2 && perUser.values().stream().allMatch(v -> v == 300L)));
     }
 
     @Test

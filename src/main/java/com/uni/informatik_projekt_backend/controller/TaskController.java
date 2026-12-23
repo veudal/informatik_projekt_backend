@@ -54,6 +54,16 @@ public class TaskController {
         return taskService.restore(id, currentUser());
     }
 
+    @PostMapping("/tasks/{id}/accept")
+    public Task accept(@PathVariable UUID id) {
+        return taskService.accept(id, currentUser());
+    }
+
+    @PostMapping("/tasks/{id}/done")
+    public Task markDone(@PathVariable UUID id) {
+        return taskService.markDone(id, currentUser());
+    }
+
     @PostMapping("/tasks/{id}/approve")
     public Task approve(@PathVariable UUID id) {
         return taskService.approve(id, currentUser());

@@ -3,7 +3,8 @@ package com.uni.informatik_projekt_backend.controller;
 import com.uni.informatik_projekt_backend.model.*;
 import com.uni.informatik_projekt_backend.repository.*;
 import com.uni.informatik_projekt_backend.service.GoalSettlementService;
-import com.uni.informatik_projekt_backend.service.NotificationService;
+import com.uni.informatik_projekt_backend.service.notification.GoalNotifications;
+import com.uni.informatik_projekt_backend.service.notification.TransferNotifications;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -53,7 +54,9 @@ public class ApiController {
     @Autowired
     private GoalSettlementService goalSettlementService;
     @Autowired
-    private NotificationService notificationService;
+    private GoalNotifications goalNotifications;
+    @Autowired
+    private TransferNotifications transferNotifications;
 
     public record CreateFamilyRequest(String name, String description) {
     }
@@ -280,6 +283,8 @@ public class ApiController {
         familyWallet.setBalanceCents(available - savedTx.getAmountCents());
         familyWalletRepository.save(familyWallet);
 
+        transferNotifications.familyTransferReceived(currentUser, wallet.getOwnerId(),
+                savedTx.getAmountCents(), savedTx.getNote());
         return ResponseEntity.ok(savedTx);
     }
 
@@ -333,7 +338,9 @@ public class ApiController {
         credit.setNote(note);
         credit.setCreatedBy(user.getId());
 
-        return ResponseEntity.ok(transactionRepository.saveAll(List.of(debit, credit)));
+        List<Transaction> saved = transactionRepository.saveAll(List.of(debit, credit));
+        transferNotifications.memberTransferReceived(user, to.getOwnerId(), req.amountCents(), note);
+        return ResponseEntity.ok(saved);
     }
 
     // Simulierte Ein-/Auszahlungen zwischen Familienkonto und externer Bank
@@ -424,12 +431,15 @@ public class ApiController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "All participants must belong to the family");
         }
+        User creator = getCurrentUser();
         goal.setId(null);
         goal.setGoalName(goal.getGoalName().trim());
-        goal.setOwnerId(getCurrentUser().getId());
+        goal.setOwnerId(creator.getId());
         // Neue Ziele sind immer offen; abgeschlossen werden sie nur über Abholen/Rückzahlung
         goal.setStatus(GoalSettlementService.STATUS_ACTIVE);
-        return ResponseEntity.ok(goalRepository.save(goal));
+        Goal saved = goalRepository.save(goal);
+        goalNotifications.created(saved, creator);
+        return ResponseEntity.ok(saved);
     }
 
     // Goal contributions endpoints
@@ -506,8 +516,7 @@ public class ApiController {
         GoalContribution saved = goalContributionRepository.save(contribution);
 
         // Alle Familienmitglieder (auch der Einzahler) über die Einzahlung informieren
-        long savedBefore = savedSum != null ? savedSum : 0L;
-        notificationService.notifyGoalContribution(user, goal, amount, savedBefore + amount);
+        goalNotifications.contribution(user, goal, amount, savedSum != null ? savedSum : 0L);
 
         return ResponseEntity.ok(saved);
     }
@@ -537,7 +546,12 @@ public class ApiController {
     public ResponseEntity<PayoutRequest> createPayoutRequest(@RequestBody PayoutRequest request) {
         request.setId(null);
         request.setStatus(request.getStatus() != null ? request.getStatus() : "requested");
-        return ResponseEntity.ok(payoutRequestRepository.save(request));
+        PayoutRequest saved = payoutRequestRepository.save(request);
+        if ("requested".equals(saved.getStatus()) && saved.getFamilyWalletId() != null) {
+            familyWalletRepository.findById(saved.getFamilyWalletId()).ifPresent(fw ->
+                    transferNotifications.payoutRequested(saved, fw.getFamilyId()));
+        }
+        return ResponseEntity.ok(saved);
     }
 
     // Family wallets endpoints

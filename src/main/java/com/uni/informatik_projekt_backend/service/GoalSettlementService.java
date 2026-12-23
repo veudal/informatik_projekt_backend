@@ -2,6 +2,7 @@ package com.uni.informatik_projekt_backend.service;
 
 import com.uni.informatik_projekt_backend.model.*;
 import com.uni.informatik_projekt_backend.repository.*;
+import com.uni.informatik_projekt_backend.service.notification.GoalNotifications;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -55,19 +56,22 @@ public class GoalSettlementService {
     private final WalletRepository walletRepository;
     private final FamilyWalletRepository familyWalletRepository;
     private final ExternalTransferRepository externalTransferRepository;
+    private final GoalNotifications goalNotifications;
 
     public GoalSettlementService(GoalRepository goalRepository,
                                  GoalContributionRepository contributionRepository,
                                  TransactionRepository transactionRepository,
                                  WalletRepository walletRepository,
                                  FamilyWalletRepository familyWalletRepository,
-                                 ExternalTransferRepository externalTransferRepository) {
+                                 ExternalTransferRepository externalTransferRepository,
+                                 GoalNotifications goalNotifications) {
         this.goalRepository = goalRepository;
         this.contributionRepository = contributionRepository;
         this.transactionRepository = transactionRepository;
         this.walletRepository = walletRepository;
         this.familyWalletRepository = familyWalletRepository;
         this.externalTransferRepository = externalTransferRepository;
+        this.goalNotifications = goalNotifications;
     }
 
     public static LocalDate today() {
@@ -157,6 +161,7 @@ public class GoalSettlementService {
 
         familyWallet.setBalanceCents((before != null ? before : 0L) + saved);
         familyWalletRepository.save(familyWallet);
+        goalNotifications.collected(goal, user, saved);
         return payout;
     }
 
@@ -191,7 +196,8 @@ public class GoalSettlementService {
         Goal goal = goalRepository.findByIdForUpdate(goalId).orElse(null);
         if (goal == null || !STATUS_ACTIVE.equals(goal.getStatus()) || !isPastDeadline(goal)) return;
         // Rechtzeitig erreichte Ziele werden nicht zurückgezahlt, sondern abgeholt
-        if (savedCents(goal.getId()) >= goal.getTargetCents()) return;
+        long saved = savedCents(goal.getId());
+        if (saved >= goal.getTargetCents()) return;
 
         List<GoalContribution> contributions = contributionRepository.findByGoalId(goal.getId());
         Map<UUID, Transaction> originals = transactionRepository.findAllById(
@@ -219,6 +225,7 @@ public class GoalSettlementService {
         }
 
         List<Transaction> refunds = new ArrayList<>();
+        Map<UUID, Long> refundPerUser = new HashMap<>();
         for (var entry : amountPerWallet.entrySet()) {
             UUID familyWalletId = familyWalletPerWallet.get(entry.getKey());
             if (entry.getValue() <= 0 || familyWalletId == null) continue;
@@ -231,11 +238,13 @@ public class GoalSettlementService {
             refund.setNote("Rückzahlung Sparziel: " + goal.getGoalName());
             refund.setCreatedBy(userPerWallet.get(entry.getKey()));
             refunds.add(refund);
+            if (refund.getCreatedBy() != null) refundPerUser.merge(refund.getCreatedBy(), entry.getValue(), Long::sum);
         }
         transactionRepository.saveAll(refunds);
 
         goal.setStatus(STATUS_REFUNDED);
         goalRepository.save(goal);
+        goalNotifications.refunded(goal, saved, refundPerUser);
         LOGGER.info("Sparziel {} abgelaufen: {} Rückzahlung(en) gebucht", goal.getId(), refunds.size());
     }
 

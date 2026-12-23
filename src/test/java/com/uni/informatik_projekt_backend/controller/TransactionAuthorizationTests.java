@@ -5,6 +5,8 @@ import com.uni.informatik_projekt_backend.model.Transaction;
 import com.uni.informatik_projekt_backend.model.User;
 import com.uni.informatik_projekt_backend.model.Wallet;
 import com.uni.informatik_projekt_backend.repository.*;
+import com.uni.informatik_projekt_backend.service.notification.GoalNotifications;
+import com.uni.informatik_projekt_backend.service.notification.TransferNotifications;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -39,6 +41,8 @@ class TransactionAuthorizationTests {
     @Mock private RecurringTransferRepository recurringTransferRepository;
     @Mock private PayoutRequestRepository payoutRequestRepository;
     @Mock private FamilyWalletRepository familyWalletRepository;
+    @Mock private GoalNotifications goalNotifications;
+    @Mock private TransferNotifications transferNotifications;
 
     @InjectMocks private ApiController controller;
 

@@ -20,6 +20,8 @@ public interface GoalRepository extends JpaRepository<Goal, UUID> {
     List<Goal> findByFamilyIdAndStatus(UUID familyId, String status);
     List<Goal> findByStatusAndDeadlineBefore(String status, LocalDate date);
 
+    List<Goal> findByStatusAndDeadline(String status, LocalDate date);
+
     /** Sperrt das Ziel bis zum Ende der Transaktion (verhindert parallele Übereinzahlungen). */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select g from Goal g where g.id = :id")
