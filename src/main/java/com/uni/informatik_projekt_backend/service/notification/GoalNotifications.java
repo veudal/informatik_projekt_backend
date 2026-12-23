@@ -48,13 +48,12 @@ public class GoalNotifications {
         String title;
         String details;
         if (reached) {
-            title = "Ziel erreicht: " + name + " 🎉";
-            details = "Damit ist das Ziel erreicht! Insgesamt wurden " + euro(savedAfter) + " gespart. "
-                    + "Das Geld kann jetzt auf das Familienkonto abgeholt werden.";
+            title = "Ziel erreicht: " + name;
+            details = "Damit ist das Ziel erreicht! Insgesamt wurden " + euro(savedAfter) + " gespart. ";
         } else if (almost) {
             title = "Fast geschafft: " + name;
-            details = "Schon " + percent(savedAfter, target) + " % geschafft – es fehlen nur noch "
-                    + euro(target - savedAfter) + ". Mit einer kleinen Einzahlung ist das Ziel erreicht! 💪";
+            details = "Schon " + percent(savedAfter, target) + " % geschafft erreicht. Noch"
+                    + euro(target - savedAfter) + ". Bleibt dran ihr habt es fast geschafft!";
         } else {
             title = "Einzahlung in " + name;
             details = "Aktueller Stand: " + euro(savedAfter) + " von " + euro(target) + ".";
@@ -98,14 +97,14 @@ public class GoalNotifications {
         notifications.notifyUsers(memberIds(goal),
                 "Letzter Tag: " + quoted(goal.getGoalName()),
                 "Heute ist der letzte Tag für das Sparziel " + quoted(goal.getGoalName()) + ". Es fehlen noch "
-                        + euro(goal.getTargetCents() - savedCents) + " – sonst wird alles zurückgezahlt.");
+                        + euro(goal.getTargetCents() - savedCents) + ".");
     }
 
     /** Erinnerung wenige Stunden vor Ende eines noch nicht erreichten Ziels → Familie. */
     public void dueSoon(Goal goal, long savedCents) {
         notifications.notifyUsers(memberIds(goal),
                 "Nur noch wenige Stunden: " + quoted(goal.getGoalName()),
-                "Bis Mitternacht kann noch in " + quoted(goal.getGoalName()) + " eingezahlt werden. "
+                "Heute kann noch in " + quoted(goal.getGoalName()) + " eingezahlt werden. "
                         + "Es fehlen noch " + euro(goal.getTargetCents() - savedCents) + ". ⏰");
     }
 

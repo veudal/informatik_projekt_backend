@@ -30,7 +30,7 @@ public class TaskNotifications {
                         .filter(id -> !id.equals(child.getId())).toList(),
                 "Aufgabe erledigt: " + quoted(task.getTitle()),
                 name(child) + " hat " + quoted(task.getTitle()) + " als erledigt gemeldet.\n\n"
-                        + "Bitte prüfen und bestätigen – Belohnung: " + euro(task.getRewardCents()) + ".");
+                        + "Bitte prüfen und bestätigen ob die Aufgabe beendet wurde: " + euro(task.getRewardCents()) + ".");
     }
 
     /** Eltern geben eine erledigte Aufgabe zurück → Kind. */
@@ -50,7 +50,7 @@ public class TaskNotifications {
         notifications.notifyUser(task.getAssignedTo(),
                 "Aufgabe bestätigt: " + quoted(task.getTitle()),
                 name(parent) + " hat " + quoted(task.getTitle()) + " bestätigt. "
-                        + euro(task.getRewardCents()) + " wurden auf dein Konto überwiesen. 🎉");
+                        + euro(task.getRewardCents()) + " wurden auf dein Konto überwiesen.");
     }
 
     /** Eltern beenden eine abgelaufene Aufgabe ohne Belohnung → Kind. */
@@ -76,7 +76,7 @@ public class TaskNotifications {
         notifications.notifyUser(task.getAssignedTo(),
                 "Nur noch wenige Stunden: " + quoted(task.getTitle()),
                 quoted(task.getTitle()) + " ist " + at + " fällig. "
-                        + "Jetzt noch erledigen und " + euro(task.getRewardCents()) + " verdienen! ⏰");
+                        + "Jetzt noch erledigen und " + euro(task.getRewardCents()) + " verdienen!");
     }
 
     private static String deadline(Task task) {
